@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS libros (
     isbn TEXT,
     anio INTEGER,
     genero TEXT,
+    ubicacion TEXT,
     portada TEXT,
     leido TEXT
 )
@@ -43,6 +44,7 @@ def insertar_libro(
     isbn,
     anio,
     genero,
+    ubicacion,
     portada,
     leido
 ):
@@ -55,10 +57,11 @@ def insertar_libro(
         isbn,
         anio,
         genero,
+        ubicacion,
         portada,
         leido
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
     (
         titulo,
@@ -67,6 +70,7 @@ def insertar_libro(
         isbn,
         anio,
         genero,
+        ubicacion,
         portada,
         leido
     ))
@@ -85,6 +89,7 @@ def obtener_libros():
         isbn,
         anio,
         genero,
+        ubicacion,
         portada,
         leido
     FROM libros
@@ -109,7 +114,7 @@ def eliminar_libro(id_libro):
 # =========================
 
 st.set_page_config(
-    page_title="Biblioteca Roberto",
+    page_title="Biblioteca Roberto v2",
     page_icon="📚",
     layout="wide"
 )
@@ -151,7 +156,10 @@ with st.form("formulario_libro"):
             "Otros"
         ]
     )
-
+    ubicacion = st.text_input(
+        "Ubicación",
+        placeholder="Salón - Trastero - Balda"
+)
     portada = st.file_uploader(
         "Portada",
         type=["jpg", "jpeg", "png"]
@@ -189,6 +197,7 @@ if guardar:
             isbn,
             anio,
             genero,
+            ubicacion,
             nombre_portada,
             leido
         )
@@ -228,6 +237,11 @@ if texto_busqueda:
             and texto_busqueda.lower()
             in libro[4].lower()
         )
+        or (
+            libro[7]
+            and texto_busqueda.lower()
+            in libro[7].lower()
+        )
     ]
 
 # =========================
@@ -248,6 +262,7 @@ if libros:
             "ISBN",
             "Año",
             "Género",
+            "Ubicación",
             "Portada",
             "Leído"
         ]
@@ -272,12 +287,13 @@ if libros:
             st.write(f"ISBN: {libro[4]}")
             st.write(f"Año: {libro[5]}")
             st.write(f"Género: {libro[6]}")
-            st.write(f"Leído: {libro[8]}")
+            st.write(f"Ubicación: {libro[7] or 'No especificada'}")
+            st.write(f"Leído: {libro[9]}")
 
-            if libro[7]:
+            if libro[8]:
                 ruta_portada = os.path.join(
                     "portadas",
-                    libro[7]
+                    libro[8]
                 )
 
                 if os.path.exists(ruta_portada):

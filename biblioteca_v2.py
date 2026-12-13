@@ -10,7 +10,7 @@ import uuid
 import pandas as pd
 import streamlit as st
 from PIL import Image
-from pyzbar.pyzbar import decode
+import zxingcpp
 
 # ==================================
 # CONFIGURACIÓN
@@ -382,14 +382,13 @@ if foto is not None:
 
     huella_foto = hashlib.sha256(foto.getvalue()).hexdigest()
     imagen = Image.open(foto)
-    codigos = decode(imagen)
+    codigos = zxingcpp.read_barcodes(imagen)
 
     if codigos:
 
         isbn_detectado = (
             codigos[0]
-            .data
-            .decode("utf-8")
+            .text
         )
 
         st.success(f"ISBN detectado: {isbn_detectado}")

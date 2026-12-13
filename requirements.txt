@@ -2,4 +2,5 @@ streamlit
 pandas
 openpyxl
 requests
-pillow
+pyzbar
+Pillow

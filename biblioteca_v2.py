@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,8 @@ import urllib.request
 import uuid
 import pandas as pd
 import streamlit as st
+from PIL import Image
+from pyzbar.pyzbar import decode
 
 # ==================================
 # CONFIGURACIÓN
@@ -254,11 +257,58 @@ def descargar_portada_openlibrary(url):
         return respuesta.read()
 
 
+def consultar_isbn_y_rellenar_formulario(isbn_consulta):
+    st.session_state.titulo_libro = ""
+    st.session_state.autor_libro = ""
+    st.session_state.editorial_libro = ""
+    st.session_state.isbn_libro = ""
+    st.session_state.anio_libro = 0
+    st.session_state.portada_openlibrary = ""
+
+    try:
+        datos = buscar_isbn_openlibrary(isbn_consulta)
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        st.error(
+            f"No se pudieron consultar los datos de OpenLibrary: {error}"
+        )
+        return
+
+    if datos:
+        st.session_state.titulo_libro = datos["titulo"]
+        st.session_state.autor_libro = datos["autor"]
+        st.session_state.editorial_libro = datos["editorial"]
+        st.session_state.isbn_libro = isbn_consulta
+        st.session_state.anio_libro = datos["anio"]
+        st.session_state.portada_openlibrary = datos["portada"]
+        st.success("Datos encontrados y añadidos al formulario.")
+    else:
+        st.error("ISBN no encontrado")
+
+
 # ==================================
 # CABECERA
 # ==================================
 
 st.title("📚 Biblioteca Roberto")
+
+# Variables de sesión
+
+if "isbn_auto" not in st.session_state:
+    st.session_state.isbn_auto = ""
+
+if "titulo_auto" not in st.session_state:
+    st.session_state.titulo_auto = ""
+
+if "autor_auto" not in st.session_state:
+    st.session_state.autor_auto = ""
+
+if "editorial_auto" not in st.session_state:
+    st.session_state.editorial_auto = ""
+
+if "portada_auto" not in st.session_state:
+    st.session_state.portada_auto = ""
+
+st.session_state.setdefault("ultima_foto_isbn", "")
 
 # ==================================
 # ESTADÍSTICAS
@@ -322,6 +372,37 @@ st.divider()
 # FORMULARIO
 # ==================================
 
+st.header("📷 Escanear ISBN")
+
+foto = st.camera_input(
+    "Apunta al código de barras del libro"
+)
+
+if foto is not None:
+
+    huella_foto = hashlib.sha256(foto.getvalue()).hexdigest()
+    imagen = Image.open(foto)
+    codigos = decode(imagen)
+
+    if codigos:
+
+        isbn_detectado = (
+            codigos[0]
+            .data
+            .decode("utf-8")
+        )
+
+        st.success(f"ISBN detectado: {isbn_detectado}")
+
+        if huella_foto != st.session_state.ultima_foto_isbn:
+            st.session_state.ultima_foto_isbn = huella_foto
+            st.session_state.isbn_auto = isbn_detectado
+            st.session_state.isbn_busqueda = isbn_detectado
+            consultar_isbn_y_rellenar_formulario(isbn_detectado)
+    elif huella_foto != st.session_state.ultima_foto_isbn:
+        st.session_state.ultima_foto_isbn = huella_foto
+        st.warning("No se detectó ningún código de barras en la imagen.")
+
 st.header("🔍 Buscar libro por ISBN")
 
 st.text_input("ISBN a consultar", key="isbn_busqueda")
@@ -332,30 +413,7 @@ if st.button("Buscar ISBN", key="buscar_isbn"):
     if not isbn_consulta:
         st.error("Introduce un ISBN para buscar.")
     else:
-        st.session_state.titulo_libro = ""
-        st.session_state.autor_libro = ""
-        st.session_state.editorial_libro = ""
-        st.session_state.isbn_libro = ""
-        st.session_state.anio_libro = 0
-        st.session_state.portada_openlibrary = ""
-
-        try:
-            datos = buscar_isbn_openlibrary(isbn_consulta)
-        except (urllib.error.URLError, TimeoutError, ValueError) as error:
-            st.error(
-                f"No se pudieron consultar los datos de OpenLibrary: {error}"
-            )
-        else:
-            if datos:
-                st.session_state.titulo_libro = datos["titulo"]
-                st.session_state.autor_libro = datos["autor"]
-                st.session_state.editorial_libro = datos["editorial"]
-                st.session_state.isbn_libro = isbn_consulta
-                st.session_state.anio_libro = datos["anio"]
-                st.session_state.portada_openlibrary = datos["portada"]
-                st.success("Datos encontrados y añadidos al formulario.")
-            else:
-                st.error("ISBN no encontrado")
+        consultar_isbn_y_rellenar_formulario(isbn_consulta)
 
 st.header("Nuevo libro")
 

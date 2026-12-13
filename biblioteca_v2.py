@@ -196,6 +196,56 @@ def eliminar_libro(id_libro):
     """, (id_libro,))
 
     conn.commit()
+def actualizar_libro(
+    id_libro,
+    titulo,
+    autor,
+    editorial,
+    isbn,
+    anio,
+    genero,
+    ubicacion,
+    valoracion,
+    prestado,
+    prestado_a,
+    fecha_prestamo,
+    leido
+):
+
+    cursor.execute("""
+    UPDATE libros
+    SET
+        titulo = ?,
+        autor = ?,
+        editorial = ?,
+        isbn = ?,
+        anio = ?,
+        genero = ?,
+        ubicacion = ?,
+        valoracion = ?,
+        prestado = ?,
+        prestado_a = ?,
+        fecha_prestamo = ?,
+        leido = ?
+    WHERE id = ?
+    """,
+    (
+        titulo,
+        autor,
+        editorial,
+        isbn,
+        anio,
+        genero,
+        ubicacion,
+        valoracion,
+        prestado,
+        prestado_a,
+        fecha_prestamo,
+        leido,
+        id_libro
+    ))
+
+    conn.commit()
 
 def buscar_isbn_openlibrary(isbn):
 
@@ -535,7 +585,6 @@ if guardar:
         st.error(
             "Título y Autor son obligatorios"
         )
-
 # ==================================
 # BÚSQUEDA
 # ==================================
@@ -647,6 +696,77 @@ if libros:
             st.write(f"Prestado: {libro[10]}")
             st.write(f"Prestado a: {libro[11]}")
             st.write(f"Fecha préstamo: {libro[12]}")
+
+    st.subheader("✏️ Editar libro")
+    id_editar = st.selectbox(
+    "Selecciona un libro",
+    options=[libro[0] for libro in libros],
+    format_func=lambda x: next(
+        libro[1]
+        for libro in libros
+        if libro[0] == x
+    )
+)
+
+    libro_editar = next(
+        libro
+        for libro in libros
+        if libro[0] == id_editar
+    )
+
+    with st.form("editar_libro"):
+        nuevo_titulo = st.text_input(
+            "Título",
+            value=libro_editar[1],
+            key=f"editar_titulo_{id_editar}"
+        )
+        nuevo_autor = st.text_input(
+            "Autor",
+            value=libro_editar[2],
+            key=f"editar_autor_{id_editar}"
+        )
+        nueva_editorial = st.text_input(
+            "Editorial",
+            value=libro_editar[3] or "",
+            key=f"editar_editorial_{id_editar}"
+        )
+        nuevo_isbn = st.text_input(
+            "ISBN",
+            value=libro_editar[4] or "",
+            key=f"editar_isbn_{id_editar}"
+        )
+        nueva_ubicacion = st.text_input(
+            "Ubicación",
+            value=libro_editar[7] or "",
+            key=f"editar_ubicacion_{id_editar}"
+        )
+        nueva_valoracion = st.slider(
+            "Valoración",
+            1,
+            5,
+            int(libro_editar[8] or 3),
+            key=f"editar_valoracion_{id_editar}"
+        )
+        actualizar = st.form_submit_button("Guardar cambios")
+
+        if actualizar:
+            actualizar_libro(
+                id_editar,
+                nuevo_titulo,
+                nuevo_autor,
+                nueva_editorial,
+                nuevo_isbn,
+                libro_editar[5],
+                libro_editar[6],
+                nueva_ubicacion,
+                nueva_valoracion,
+                libro_editar[10],
+                libro_editar[11],
+                libro_editar[12],
+                libro_editar[13]
+            )
+            st.success("Libro actualizado correctamente")
+            st.rerun()
 
     st.subheader("Eliminar libro")
 

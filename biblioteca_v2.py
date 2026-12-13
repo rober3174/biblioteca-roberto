@@ -1,5 +1,10 @@
+import json
 import os
+import re
 import sqlite3
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 import pandas as pd
 import streamlit as st
@@ -13,6 +18,14 @@ st.set_page_config(
     page_icon="📚",
     layout="wide"
 )
+
+st.session_state.setdefault("isbn_busqueda", "")
+st.session_state.setdefault("titulo_libro", "")
+st.session_state.setdefault("autor_libro", "")
+st.session_state.setdefault("editorial_libro", "")
+st.session_state.setdefault("isbn_libro", "")
+st.session_state.setdefault("anio_libro", 0)
+st.session_state.setdefault("portada_openlibrary", "")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "biblioteca.db")
@@ -43,11 +56,14 @@ CREATE TABLE IF NOT EXISTS libros (
     ubicacion TEXT,
     valoracion INTEGER,
     portada TEXT,
+    prestado TEXT,
+    prestado_a TEXT,
+    fecha_prestamo TEXT,
     leido TEXT
 )
 """)
 
-# Migración: la primera versión no tenía la valoración.
+# Migración automática de columnas antiguas.
 columnas = {
     fila[1]
     for fila in cursor.execute("PRAGMA table_info(libros)").fetchall()
@@ -56,6 +72,22 @@ columnas = {
 if "valoracion" not in columnas:
     cursor.execute(
         "ALTER TABLE libros ADD COLUMN valoracion INTEGER DEFAULT 3"
+    )
+if "prestado" not in columnas:
+    cursor.execute(
+        "ALTER TABLE libros ADD COLUMN prestado TEXT DEFAULT 'No'"
+    )
+if "prestado_a" not in columnas:
+    cursor.execute(
+        "ALTER TABLE libros ADD COLUMN prestado_a TEXT DEFAULT ''"
+    )
+if "fecha_prestamo" not in columnas:
+    cursor.execute(
+        "ALTER TABLE libros ADD COLUMN fecha_prestamo TEXT DEFAULT ''"
+    )
+if "leido" not in columnas:
+    cursor.execute(
+        "ALTER TABLE libros ADD COLUMN leido TEXT DEFAULT 'No'"
     )
 
 conn.commit()
@@ -74,6 +106,9 @@ def insertar_libro(
     ubicacion,
     valoracion,
     portada,
+    prestado,
+    prestado_a,
+    fecha_prestamo,
     leido
 ):
 
@@ -88,9 +123,12 @@ def insertar_libro(
         ubicacion,
         valoracion,
         portada,
+        prestado,
+        prestado_a,
+        fecha_prestamo,
         leido
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?,?,?)
     """,
     (
         titulo,
@@ -102,6 +140,9 @@ def insertar_libro(
         ubicacion,
         valoracion,
         portada,
+        prestado,
+        prestado_a,
+        fecha_prestamo,
         leido
     ))
 
@@ -122,6 +163,9 @@ def obtener_libros():
         ubicacion,
         valoracion,
         portada,
+        prestado,
+        prestado_a,
+        fecha_prestamo,
         leido
     FROM libros
     ORDER BY titulo
@@ -150,12 +194,71 @@ def eliminar_libro(id_libro):
 
     conn.commit()
 
+def buscar_isbn_openlibrary(isbn):
+
+    parametros = urllib.parse.urlencode({
+        "bibkeys": f"ISBN:{isbn}",
+        "format": "json",
+        "jscmd": "data"
+    })
+    url = (
+        "https://openlibrary.org/api/books?"
+        f"{parametros}"
+    )
+    solicitud = urllib.request.Request(
+        url,
+        headers={"User-Agent": "BibliotecaRoberto/1.0"}
+    )
+
+    with urllib.request.urlopen(solicitud, timeout=15) as respuesta:
+        datos = json.load(respuesta)
+
+    clave = f"ISBN:{isbn}"
+
+    if clave not in datos:
+        return None
+
+    libro = datos[clave]
+    autores = libro.get("authors") or []
+    editoriales = libro.get("publishers") or []
+    fecha_publicacion = str(libro.get("publish_date", ""))
+    anio_encontrado = re.search(r"\b\d{4}\b", fecha_publicacion)
+    anio = int(anio_encontrado.group()) if anio_encontrado else 0
+    if not 0 <= anio <= 2100:
+        anio = 0
+
+    portada = libro.get("cover") or {}
+
+    return {
+        "titulo": libro.get("title", ""),
+        "autor": autores[0].get("name", "") if autores else "",
+        "anio": anio,
+        "editorial": editoriales[0].get("name", "") if editoriales else "",
+        "portada": portada.get("large", "")
+    }
+
+
+def descargar_portada_openlibrary(url):
+    partes_url = urllib.parse.urlsplit(url)
+    if (
+        partes_url.scheme != "https"
+        or partes_url.hostname != "covers.openlibrary.org"
+    ):
+        raise ValueError("La URL de la portada no es válida.")
+
+    solicitud = urllib.request.Request(
+        url,
+        headers={"User-Agent": "BibliotecaRoberto/1.0"}
+    )
+    with urllib.request.urlopen(solicitud, timeout=15) as respuesta:
+        return respuesta.read()
+
 
 # ==================================
 # CABECERA
 # ==================================
 
-st.title("📚 Biblioteca Roberto v2")
+st.title("📚 Biblioteca Roberto")
 
 # ==================================
 # ESTADÍSTICAS
@@ -166,7 +269,7 @@ libros = obtener_libros()
 total = len(libros)
 
 leidos = len(
-    [x for x in libros if x[10] == "Sí"]
+    [x for x in libros if x[13] == "Sí"]
 )
 
 pendientes = total - leidos
@@ -219,25 +322,55 @@ st.divider()
 # FORMULARIO
 # ==================================
 
+st.header("🔍 Buscar libro por ISBN")
+
+st.text_input("ISBN a consultar", key="isbn_busqueda")
+
+if st.button("Buscar ISBN", key="buscar_isbn"):
+    isbn_consulta = st.session_state.isbn_busqueda.strip()
+
+    if not isbn_consulta:
+        st.error("Introduce un ISBN para buscar.")
+    else:
+        st.session_state.titulo_libro = ""
+        st.session_state.autor_libro = ""
+        st.session_state.editorial_libro = ""
+        st.session_state.isbn_libro = ""
+        st.session_state.anio_libro = 0
+        st.session_state.portada_openlibrary = ""
+
+        try:
+            datos = buscar_isbn_openlibrary(isbn_consulta)
+        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+            st.error(
+                f"No se pudieron consultar los datos de OpenLibrary: {error}"
+            )
+        else:
+            if datos:
+                st.session_state.titulo_libro = datos["titulo"]
+                st.session_state.autor_libro = datos["autor"]
+                st.session_state.editorial_libro = datos["editorial"]
+                st.session_state.isbn_libro = isbn_consulta
+                st.session_state.anio_libro = datos["anio"]
+                st.session_state.portada_openlibrary = datos["portada"]
+                st.success("Datos encontrados y añadidos al formulario.")
+            else:
+                st.error("ISBN no encontrado")
+
 st.header("Nuevo libro")
 
 with st.form("formulario_libro"):
 
-    titulo = st.text_input("Título")
-
-    autor = st.text_input("Autor")
-
-    editorial = st.text_input("Editorial")
-
-    isbn = st.text_input("ISBN")
-
+    titulo = st.text_input("Título", key="titulo_libro")
+    autor = st.text_input("Autor", key="autor_libro")
+    editorial = st.text_input("Editorial", key="editorial_libro")
+    isbn = st.text_input("ISBN", key="isbn_libro")
     anio = st.number_input(
         "Año",
         min_value=0,
         max_value=2100,
-        value=2024
+        key="anio_libro"
     )
-
     genero = st.selectbox(
         "Género",
         [
@@ -250,12 +383,10 @@ with st.form("formulario_libro"):
             "Otros"
         ]
     )
-
     ubicacion = st.text_input(
         "Ubicación",
         placeholder="Despacho - Estantería 2 - Balda 3"
     )
-
     valoracion = st.slider(
         "Valoración",
         min_value=1,
@@ -263,17 +394,26 @@ with st.form("formulario_libro"):
         value=3
     )
 
+    prestado = st.selectbox(
+        "¿Prestado?",
+        ["No", "Sí"]
+    )
+
+    if prestado == "Sí":
+        prestado_a = st.text_input("Prestado a")
+        fecha_prestamo = st.date_input("Fecha préstamo")
+    else:
+        prestado_a = ""
+        fecha_prestamo = ""
 
     portada = st.file_uploader(
         "Portada",
         type=["jpg", "jpeg", "png"]
     )
-
     leido = st.selectbox(
         "¿Leído?",
         ["Sí", "No"]
     )
-
     guardar = st.form_submit_button("Guardar")
 
 if guardar:
@@ -282,39 +422,56 @@ if guardar:
 
         nombre_portada = ""
 
-        if portada:
+        if portada or st.session_state.portada_openlibrary:
+            try:
+                if portada:
+                    extension = os.path.splitext(portada.name)[1].lower()
+                    contenido_portada = portada.getbuffer()
+                else:
+                    extension = os.path.splitext(
+                        urllib.parse.urlsplit(
+                            st.session_state.portada_openlibrary
+                        ).path
+                    )[1].lower()
+                    contenido_portada = descargar_portada_openlibrary(
+                        st.session_state.portada_openlibrary
+                    )
 
-            extension = os.path.splitext(portada.name)[1].lower()
-            nombre_portada = f"{uuid.uuid4().hex}{extension}"
+                if extension not in {".jpg", ".jpeg", ".png"}:
+                    extension = ".jpg"
+                nombre_portada = f"{uuid.uuid4().hex}{extension}"
+                ruta = os.path.join(PORTADAS_DIR, nombre_portada)
+                with open(ruta, "wb") as archivo:
+                    archivo.write(contenido_portada)
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                OSError,
+                ValueError
+            ) as error:
+                st.error(f"No se pudo guardar la portada: {error}")
+                nombre_portada = None
 
-            ruta = os.path.join(
-                PORTADAS_DIR,
-                nombre_portada
+        if nombre_portada is not None:
+            insertar_libro(
+                titulo.strip(),
+                autor.strip(),
+                editorial,
+                isbn,
+                anio,
+                genero,
+                ubicacion,
+                valoracion,
+                nombre_portada,
+                prestado,
+                prestado_a,
+                fecha_prestamo,
+                leido
             )
 
-            with open(ruta, "wb") as f:
-                f.write(
-                    portada.getbuffer()
-                )
+            st.success("Libro guardado correctamente")
 
-        insertar_libro(
-            titulo.strip(),
-            autor.strip(),
-            editorial,
-            isbn,
-            anio,
-            genero,
-            ubicacion,
-            valoracion,
-            nombre_portada,
-            leido
-        )
-
-        st.success(
-            "Libro guardado correctamente"
-        )
-
-        st.rerun()
+            st.rerun()
 
     else:
 
@@ -357,7 +514,9 @@ st.header("Mis libros")
 
 if libros:
 
-    df = pd.DataFrame(
+    # Exportar a Excel
+
+    df_export = pd.DataFrame(
         libros,
         columns=[
             "ID",
@@ -370,18 +529,37 @@ if libros:
             "Ubicación",
             "Valoración",
             "Portada",
+            "Prestado",
+            "Prestado a",
+            "Fecha préstamo",
             "Leído"
         ]
     )
 
-    st.dataframe(
-        df,
-        width="stretch"
+    excel_file = "biblioteca.xlsx"
+
+    df_export.to_excel(
+        excel_file,
+        index=False
     )
 
-    st.subheader(
-        "Detalle de libros"
+    with open(excel_file, "rb") as f:
+
+        st.download_button(
+            label="📥 Exportar a Excel",
+            data=f,
+            file_name="biblioteca.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+    # Tabla principal
+
+    st.dataframe(
+        df_export,
+        hide_index=True
     )
+
+    st.subheader("Detalle de libros")
 
     for libro in libros:
 
@@ -389,21 +567,10 @@ if libros:
             f"{libro[1]} - {libro[2]}"
         ):
 
-            st.write(
-                f"ISBN: {libro[4]}"
-            )
-
-            st.write(
-                f"Ubicación: {libro[7]}"
-            )
-
-            st.write(
-                f"Valoración: {'⭐' * (libro[8] or 0)}"
-            )
-
-            st.write(
-                f"Leído: {libro[10]}"
-            )
+            st.write(f"ISBN: {libro[4]}")
+            st.write(f"Ubicación: {libro[7]}")
+            st.write(f"Valoración: {'⭐' * (libro[8] or 0)}")
+            st.write(f"Leído: {libro[13]}")
 
             if libro[9]:
 
@@ -416,12 +583,15 @@ if libros:
 
                     st.image(
                         ruta,
-                        width=200
+                        width=200,
+                        alt=f"Portada de {libro[1]}"
                     )
 
-    st.subheader(
-        "Eliminar libro"
-    )
+            st.write(f"Prestado: {libro[10]}")
+            st.write(f"Prestado a: {libro[11]}")
+            st.write(f"Fecha préstamo: {libro[12]}")
+
+    st.subheader("Eliminar libro")
 
     id_eliminar = st.number_input(
         "ID del libro",
@@ -431,13 +601,9 @@ if libros:
 
     if st.button("Eliminar"):
 
-        eliminar_libro(
-            id_eliminar
-        )
+        eliminar_libro(id_eliminar)
 
-        st.success(
-            "Libro eliminado"
-        )
+        st.success("Libro eliminado")
 
         st.rerun()
 

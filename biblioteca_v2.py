@@ -7,6 +7,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from datetime import date
 import pandas as pd
 import streamlit as st
 from PIL import Image
@@ -747,6 +748,34 @@ if libros:
             int(libro_editar[8] or 3),
             key=f"editar_valoracion_{id_editar}"
         )
+        prestado_actual = libro_editar[10] if libro_editar[10] in ("Sí", "No") else "No"
+        nuevo_prestado = st.selectbox(
+            "¿Prestado?",
+            ["No", "Sí"],
+            index=1 if prestado_actual == "Sí" else 0,
+            key=f"editar_prestado_{id_editar}"
+        )
+
+        if nuevo_prestado == "Sí":
+            nuevo_prestado_a = st.text_input(
+                "Prestado a",
+                value=libro_editar[11] or "",
+                key=f"editar_prestado_a_{id_editar}"
+            )
+            fecha_prestamo_actual = libro_editar[12] or ""
+            try:
+                fecha_prestamo_valor = date.fromisoformat(fecha_prestamo_actual)
+            except (TypeError, ValueError):
+                fecha_prestamo_valor = date.today()
+            nueva_fecha_prestamo = st.date_input(
+                "Fecha préstamo",
+                value=fecha_prestamo_valor,
+                key=f"editar_fecha_prestamo_{id_editar}"
+            )
+        else:
+            nuevo_prestado_a = ""
+            nueva_fecha_prestamo = ""
+
         actualizar = st.form_submit_button("Guardar cambios")
 
         if actualizar:
@@ -760,9 +789,9 @@ if libros:
                 libro_editar[6],
                 nueva_ubicacion,
                 nueva_valoracion,
-                libro_editar[10],
-                libro_editar[11],
-                libro_editar[12],
+                nuevo_prestado,
+                nuevo_prestado_a,
+                nueva_fecha_prestamo.isoformat() if hasattr(nueva_fecha_prestamo, "isoformat") else nueva_fecha_prestamo,
                 libro_editar[13]
             )
             st.success("Libro actualizado correctamente")

@@ -4,3 +4,4 @@ openpyxl
 requests
 Pillow
 zxing-cpp
+supabase

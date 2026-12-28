@@ -2,7 +2,6 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -12,6 +11,8 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 import zxingcpp
+from supabase import create_client
+from supabase.lib.client_options import SyncClientOptions
 
 # ==================================
 # CONFIGURACIÓN
@@ -32,7 +33,6 @@ st.session_state.setdefault("anio_libro", 0)
 st.session_state.setdefault("portada_openlibrary", "")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "biblioteca.db")
 PORTADAS_DIR = os.path.join(BASE_DIR, "portadas")
 
 os.makedirs(PORTADAS_DIR, exist_ok=True)
@@ -41,60 +41,18 @@ os.makedirs(PORTADAS_DIR, exist_ok=True)
 # BASE DE DATOS
 # ==================================
 
-conn = sqlite3.connect(
-    DB_PATH,
-    check_same_thread=False
-)
-
-cursor = conn.cursor()
-
-cursor.execute("""
-CREATE TABLE IF NOT EXISTS libros (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    titulo TEXT NOT NULL,
-    autor TEXT NOT NULL,
-    editorial TEXT,
-    isbn TEXT,
-    anio INTEGER,
-    genero TEXT,
-    ubicacion TEXT,
-    valoracion INTEGER,
-    portada TEXT,
-    prestado TEXT,
-    prestado_a TEXT,
-    fecha_prestamo TEXT,
-    leido TEXT
-)
-""")
-
-# Migración automática de columnas antiguas.
-columnas = {
-    fila[1]
-    for fila in cursor.execute("PRAGMA table_info(libros)").fetchall()
-}
-
-if "valoracion" not in columnas:
-    cursor.execute(
-        "ALTER TABLE libros ADD COLUMN valoracion INTEGER DEFAULT 3"
+@st.cache_resource
+def obtener_cliente_supabase():
+    url = st.secrets["SUPABASE_URL"]
+    key = st.secrets["SUPABASE_KEY"]
+    return create_client(
+        url,
+        key,
+        options=SyncClientOptions(
+            persist_session=False,
+            auto_refresh_token=False
+        )
     )
-if "prestado" not in columnas:
-    cursor.execute(
-        "ALTER TABLE libros ADD COLUMN prestado TEXT DEFAULT 'No'"
-    )
-if "prestado_a" not in columnas:
-    cursor.execute(
-        "ALTER TABLE libros ADD COLUMN prestado_a TEXT DEFAULT ''"
-    )
-if "fecha_prestamo" not in columnas:
-    cursor.execute(
-        "ALTER TABLE libros ADD COLUMN fecha_prestamo TEXT DEFAULT ''"
-    )
-if "leido" not in columnas:
-    cursor.execute(
-        "ALTER TABLE libros ADD COLUMN leido TEXT DEFAULT 'No'"
-    )
-
-conn.commit()
 
 # ==================================
 # FUNCIONES
@@ -115,88 +73,88 @@ def insertar_libro(
     fecha_prestamo,
     leido
 ):
-
-    cursor.execute("""
-    INSERT INTO libros (
-        titulo,
-        autor,
-        editorial,
-        isbn,
-        anio,
-        genero,
-        ubicacion,
-        valoracion,
-        portada,
-        prestado,
-        prestado_a,
-        fecha_prestamo,
-        leido
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?,?,?)
-    """,
-    (
-        titulo,
-        autor,
-        editorial,
-        isbn,
-        anio,
-        genero,
-        ubicacion,
-        valoracion,
-        portada,
-        prestado,
-        prestado_a,
-        fecha_prestamo,
-        leido
-    ))
-
-    conn.commit()
+    supabase = obtener_cliente_supabase()
+    supabase.table("libros").insert({
+        "titulo": titulo,
+        "autor": autor,
+        "editorial": editorial,
+        "isbn": isbn,
+        "anio": anio,
+        "genero": genero,
+        "ubicacion": ubicacion,
+        "valoracion": valoracion,
+        "portada": portada,
+        "prestado": prestado,
+        "prestado_a": prestado_a,
+        "fecha_prestamo": (
+            fecha_prestamo.isoformat()
+            if hasattr(fecha_prestamo, "isoformat")
+            else fecha_prestamo
+        ),
+        "leido": leido
+    }).execute()
 
 
 def obtener_libros():
+    try:
+        respuesta = (
+            obtener_cliente_supabase()
+            .table("libros")
+            .select(
+                "id,titulo,autor,editorial,isbn,anio,genero,"
+                "ubicacion,valoracion,portada,prestado,"
+                "prestado_a,fecha_prestamo,leido"
+            )
+            .order("titulo")
+            .execute()
+        )
+    except Exception as error:
+        st.error(
+            "No se pudo conectar con Supabase. "
+            "Comprueba la tabla, los permisos y las políticas RLS."
+        )
+        st.caption(str(error))
+        return []
 
-    cursor.execute("""
-    SELECT
-        id,
-        titulo,
-        autor,
-        editorial,
-        isbn,
-        anio,
-        genero,
-        ubicacion,
-        valoracion,
-        portada,
-        prestado,
-        prestado_a,
-        fecha_prestamo,
-        leido
-    FROM libros
-    ORDER BY titulo
-    """)
-
-    return cursor.fetchall()
+    return [
+        (
+            fila.get("id"),
+            fila.get("titulo") or "",
+            fila.get("autor") or "",
+            fila.get("editorial") or "",
+            fila.get("isbn") or "",
+            fila.get("anio") or 0,
+            fila.get("genero") or "",
+            fila.get("ubicacion") or "",
+            fila.get("valoracion") or 0,
+            fila.get("portada") or "",
+            fila.get("prestado") or "No",
+            fila.get("prestado_a") or "",
+            fila.get("fecha_prestamo") or "",
+            fila.get("leido") or "No"
+        )
+        for fila in respuesta.data
+    ]
 
 
 def eliminar_libro(id_libro):
-
-    cursor.execute(
-        "SELECT portada FROM libros WHERE id = ?",
-        (id_libro,)
+    supabase = obtener_cliente_supabase()
+    respuesta = (
+        supabase.table("libros")
+        .select("portada")
+        .eq("id", id_libro)
+        .execute()
     )
-    fila = cursor.fetchone()
 
-    if fila and fila[0]:
-        ruta = os.path.join(PORTADAS_DIR, fila[0])
+    if respuesta.data and respuesta.data[0].get("portada"):
+        portada = respuesta.data[0]["portada"]
+        ruta = os.path.join(PORTADAS_DIR, portada)
         if os.path.isfile(ruta):
             os.remove(ruta)
 
-    cursor.execute("""
-    DELETE FROM libros
-    WHERE id = ?
-    """, (id_libro,))
+    supabase.table("libros").delete().eq("id", id_libro).execute()
 
-    conn.commit()
+
 def actualizar_libro(
     id_libro,
     titulo,
@@ -212,41 +170,24 @@ def actualizar_libro(
     fecha_prestamo,
     leido
 ):
-
-    cursor.execute("""
-    UPDATE libros
-    SET
-        titulo = ?,
-        autor = ?,
-        editorial = ?,
-        isbn = ?,
-        anio = ?,
-        genero = ?,
-        ubicacion = ?,
-        valoracion = ?,
-        prestado = ?,
-        prestado_a = ?,
-        fecha_prestamo = ?,
-        leido = ?
-    WHERE id = ?
-    """,
-    (
-        titulo,
-        autor,
-        editorial,
-        isbn,
-        anio,
-        genero,
-        ubicacion,
-        valoracion,
-        prestado,
-        prestado_a,
-        fecha_prestamo,
-        leido,
-        id_libro
-    ))
-
-    conn.commit()
+    obtener_cliente_supabase().table("libros").update({
+        "titulo": titulo,
+        "autor": autor,
+        "editorial": editorial,
+        "isbn": isbn,
+        "anio": anio,
+        "genero": genero,
+        "ubicacion": ubicacion,
+        "valoracion": valoracion,
+        "prestado": prestado,
+        "prestado_a": prestado_a,
+        "fecha_prestamo": (
+            fecha_prestamo.isoformat()
+            if hasattr(fecha_prestamo, "isoformat")
+            else fecha_prestamo
+        ),
+        "leido": leido
+    }).eq("id", id_libro).execute()
 
 def buscar_isbn_openlibrary(isbn):
 
@@ -561,25 +502,28 @@ if guardar:
                 nombre_portada = None
 
         if nombre_portada is not None:
-            insertar_libro(
-                titulo.strip(),
-                autor.strip(),
-                editorial,
-                isbn,
-                anio,
-                genero,
-                ubicacion,
-                valoracion,
-                nombre_portada,
-                prestado,
-                prestado_a,
-                fecha_prestamo,
-                leido
-            )
-
-            st.success("Libro guardado correctamente")
-
-            st.rerun()
+            try:
+                insertar_libro(
+                    titulo.strip(),
+                    autor.strip(),
+                    editorial,
+                    isbn,
+                    anio,
+                    genero,
+                    ubicacion,
+                    valoracion,
+                    nombre_portada,
+                    prestado,
+                    prestado_a,
+                    fecha_prestamo,
+                    leido
+                )
+            except Exception as error:
+                st.error("No se pudo guardar el libro en Supabase.")
+                st.caption(str(error))
+            else:
+                st.success("Libro guardado correctamente")
+                st.rerun()
 
     else:
 
@@ -779,23 +723,28 @@ if libros:
         actualizar = st.form_submit_button("Guardar cambios")
 
         if actualizar:
-            actualizar_libro(
-                id_editar,
-                nuevo_titulo,
-                nuevo_autor,
-                nueva_editorial,
-                nuevo_isbn,
-                libro_editar[5],
-                libro_editar[6],
-                nueva_ubicacion,
-                nueva_valoracion,
-                nuevo_prestado,
-                nuevo_prestado_a,
-                nueva_fecha_prestamo.isoformat() if hasattr(nueva_fecha_prestamo, "isoformat") else nueva_fecha_prestamo,
-                libro_editar[13]
-            )
-            st.success("Libro actualizado correctamente")
-            st.rerun()
+            try:
+                actualizar_libro(
+                    id_editar,
+                    nuevo_titulo,
+                    nuevo_autor,
+                    nueva_editorial,
+                    nuevo_isbn,
+                    libro_editar[5],
+                    libro_editar[6],
+                    nueva_ubicacion,
+                    nueva_valoracion,
+                    nuevo_prestado,
+                    nuevo_prestado_a,
+                    nueva_fecha_prestamo.isoformat() if hasattr(nueva_fecha_prestamo, "isoformat") else nueva_fecha_prestamo,
+                    libro_editar[13]
+                )
+            except Exception as error:
+                st.error("No se pudo actualizar el libro en Supabase.")
+                st.caption(str(error))
+            else:
+                st.success("Libro actualizado correctamente")
+                st.rerun()
 
     st.subheader("Eliminar libro")
 
@@ -806,12 +755,14 @@ if libros:
     )
 
     if st.button("Eliminar"):
-
-        eliminar_libro(id_eliminar)
-
-        st.success("Libro eliminado")
-
-        st.rerun()
+        try:
+            eliminar_libro(id_eliminar)
+        except Exception as error:
+            st.error("No se pudo eliminar el libro en Supabase.")
+            st.caption(str(error))
+        else:
+            st.success("Libro eliminado")
+            st.rerun()
 
 else:
 

@@ -3,3 +3,4 @@ __pycache__/
 biblioteca.db
 biblioteca.xlsx
 portadas/
+.streamlit/secrets.toml
